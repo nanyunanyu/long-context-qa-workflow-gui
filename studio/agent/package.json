@@ -1,0 +1,1 @@
+{"name":"lcqa-agent","private":true,"type":"module","scripts":{"start":"node index.mjs"},"dependencies":{"@earendil-works/pi-agent-core":"1.10.0","@earendil-works/pi-ai":"1.10.0","ws":"^8.18.3"}}

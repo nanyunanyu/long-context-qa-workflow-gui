@@ -1,221 +1,87 @@
-# 长上下文 QA · 本地产线控制台
+# 长上下文 QA 生产控制台
 
-Electron 桌面应用，用来在本机打开工作区、配置模型密钥、审核材料、启动/暂停批量生产，并在看板上跟踪每条任务。
+新版由 Docker Compose 启动，在浏览器中管理采集、出题、独立评测和交付。关闭页面不影响后台生产。新版使用独立工作区，不读取旧版密钥或任务。旧版桌面端源码和 [使用说明](README.desktop.md) 保留在仓库中。
 
-本目录是控制层：界面与本地 API 不改写上游 `workflow/`、`scripts/` 源码，而是通过子进程调用它们。应用启动后会把仓库根目录当作 `LCQA_CODE_ROOT`，工作根目录当作 `LCQA_ROOT`。
+## 首次启动
 
-## 能做什么
+在仓库根目录执行以下命令。需要 Docker Compose v2。首次构建会安装依赖并缓存两个分词器。
 
-- **工作区**：打开现有「长上下文 QA」仓库，或选一个空文件夹自动搭脚手架（`materials` / `queue` / `samples` / `archive`，并复制产线脚本）。
-- **生产看板**：自动挑选或自选材料包入队；控制本批条数、并发（1–10）、出题类型与本批终点；暂停 / 中断 / 继续；按状态与日期筛选；批量开始、续跑、改回排队、取消、复验。
-- **材料**：按领域 → 主题包查看结构是否齐全；可选大模型内容审核（写回 `CATALOG.json` 的 `llm_audit`，不拦入队）。
-- **设置**：出题 / Qwen 评测 / 判分 / 复验 / 材料审核五路独立配置模型、Base URL、API Key 与推理强度。密钥写在本机 `~/.config/lcqa-desktop/`，不进仓库。
-
-## 架构
-
-```
-Electron 主进程
-  └─ 拉起 python3 backend/server.py   →  127.0.0.1:8765（仅本机）
-       ├─ REST + WebSocket /ws/run
-       └─ 子进程调用工作区内 workflow / scripts/produce_one.py
-
-渲染进程  Vue 3 + Element Plus
+```sh
+docker compose up -d --build --wait
+docker compose ps
 ```
 
-| 分层 | 路径 | 作用 |
-|------|------|------|
-| 主进程 | `src/main/` | 窗口、选目录、启动/清理本地 API |
-| 预加载 | `src/preload/` | 暴露 `window.lcqa.pickFolder()` |
-| 界面 | `src/renderer/` | 工作区 / 看板 / 材料 / 设置 |
-| 本地 API | `backend/` | FastAPI sidecar；队列、跑批、材料扫描与审核 |
+打开 [本机控制台](http://127.0.0.1:18767/)。第一次先选 **离线试跑 → 核对配置 → 启动批次**。默认目标为四条。回放使用合成材料和固定判断，默认应得到四条合格成品，另有一条临界、一条争议、一条淘汰。回放与正式库分开，可在成品库点击「查看离线回放」。运行中可关掉页面再打开。
 
-开发时渲染进程走 Vite（默认端口 **5179**）。生产预览加载 `out/renderer/index.html`。
+在批次详情选择一条样本。点 E1、E2 跳到正文中的两处证据，再切到「8 次作答」和「消融复核」。从批次详情下载全批，或在成品库勾选跨批样本。
 
-## 环境要求
+## 正式生产前的设置
 
-- macOS / Linux（Windows 上选目录可用，但跑批控制依赖 Unix 进程组，未作为主路径）
-- **Node.js** 18+（Electron 35 / electron-vite）
-- **Python 3.10+**（代码使用 `str \| None` 等注解），命令名为 `python3`
-- 本目录必须放在长上下文 QA **仓库根目录旁边**，例如：
+1. **服务商**　填写兼容 OpenAI 的 API 根地址，例如以 /v1 结尾的地址。选择 Chat Completions 或 Responses，填写密钥和共享并发上限。密钥保存后不回显，地址不变时留空保留。容器内 localhost 指向容器自身，Docker Desktop 上的宿主机服务可用 host.docker.internal。
+2. **模型目录**　拉取目录或手动添加模型。按服务商配置填写窗口、最大输出预留、分词器、工具调用和推理能力。价格单位为人民币元每百万输入或输出 tokens。计费估算使用接口返回的用量。视觉能力只作登记，当前链路处理文本。
+3. **角色绑定**　分别选择需求解析、联网检索、材料审核、出题、独立评测、作答判分和复验模型。可统一绑定再逐项调整。检索、出题需要工具调用。独立评测锁定本批模型和参数，其他角色可配备用模型。测试按钮会保存设置并调用真实接口。
+4. **联网搜索**　支持 Brave Search 和开启 JSON 输出的 SearXNG。填写完整搜索端点并测试。未配置搜索时可以从材料库导入本地文件，创建批次时选择本地材料。使用表单时可跳过需求解析模型。
 
-  ```
-  长上下文QA/                 ← LCQA_CODE_ROOT（含 workflow/、scripts/）
-    workflow/
-    scripts/
-    materials/               ← 也可作为工作区直接打开
-    long-context-qa-gui/     ← 本应用
-  ```
+**材料会发送到所绑定的模型服务商。** 请只使用有权处理和交付的文档，核对授权范围。AI 对许可的判断仅供筛选。网页下载仅接受公开 HTTP/HTTPS 地址，重定向重新检查来源。筛选日期时会跳过无法确认发布时间的结果。本地支持带文本层的 PDF、HTML、UTF-8 Markdown 和 TXT，每份最多 25 MiB，PDF 最多 500 页，无 OCR。正文按去除空白后的摘要去重，同一批不重复抽取。多份本地材料按所选顺序组包，建议同主题一起提交。
 
-## 安装
+## 批次与质检
 
-在本目录执行：
+点「新建批次」，用自然语言解析、手填或套用模板。右侧表单自动保存草稿，最终按核对后的表单执行。默认完整生产，正文下限为 16,000 tokens，与模型窗口分别设置。可在来源规则设置域名、时间和文件类型。材料审核以强制条件筛选，按优先条件的满足比例评分，忽略项不计分。超过模型窗口的材料不截断用于正式评测。
 
-```bash
-cd long-context-qa-gui
-npm install
-python3 -m pip install -r backend/requirements.txt
+| 模式 | 停止条件 |
+| --- | --- |
+| 按成品数量 | 达到合格目标。临界、隔离、淘汰、失败不占合格名额，自动补产 |
+| 按材料包数量 | 处理完指定数量，保留实际合格产量 |
+| 持续生产 | 持续寻找新材料，直到暂停、停止或触发限制 |
+
+高级设置可选择仅采集、仅出题、运行至判分、完整生产。提前停止时按该阶段结果计数。阶段完成后选择仅续跑已有候选，或勾选自动补产并填写目标。暂停可恢复，停止保留已交付成果并结束调度。已发出的请求可能仍会计费。人工打回会影响后续导出，不会重新启动已结束批次。
+
+每道题检查答案格式和证据原文，允许修订一次。独立作答不含金标、出题历史和工具。0/8 复验题目与判分，1–3/8 进入消融，4/8 临界归档，5–8/8 淘汰。零分复验通过且无改判时同样进入消融。分别用空材料、前约三分之一字符和全文测试。异常组各追加两次，复核后入库、淘汰或隔离。
+
+## 消耗与故障
+
+- 材料包、模型调用次数、金额和运行时长默认不限。设置预算时要补全价格。每次模型调用先按预计输入与预留输出占用额度。缺失用量或请求结果未知时按预留额度控制后续请求。没有包含搜索费、缓存折扣或阶梯价格，最终以服务商账单为准。
+- 按批次优先级分配后续任务，共享服务商并发上限。用量页展示最近 500 次调用，支持按批次查看、识别重试和备用模型。总览统计正式批次，独立配置测试和需求解析另记在用量页。
+- 未知结果默认额外重试三次，原请求可能已成功计费。重启时等待租约过期（约 45 秒），按请求指纹复用已成功的回复。限流时降低并发，持续失败时冷却或暂停。联网连续三轮未获得合格材料后暂停，可在续跑时修改来源。后台异常可用 `docker compose logs --tail 100 api worker agent` 检查。
+- 正式生产前建议用少量目标和调用上限验证所选模型、价格、许可与搜索接口。不要在运行中改动模型绑定或密钥。
+
+## 导出格式 v1
+
+JSONL 为 UTF-8，每行一条已通过的样本。以 id 关联 ZIP 清单，batch 表示所属批次，demo 标记离线回放。context 为合并正文，question、options、answer、reason 为题目与答案。evidence 和 spans 一一对应，偏移按 Unicode 码点从零开始，左闭右开。sources 包含文档标识、名称、来源、许可与时间。correct_count 为复验后的正确次数。
+
+ZIP 根目录含 manifest.json，各样本目录含 sample.json、context.md、inspection.json（逐轮作答、判分、消融与复核）、quality.md、source/ 原文件及 converted/ 转换文本。打回或隔离的样本不会导出。两次导出之间若有新成品或打回，批次清单可能变化。
+
+## 部署和备份
+
+默认只绑定 127.0.0.1。按需将 .env.example 复制为 .env。远程部署设置 LCQA_BIND 和 LCQA_PASSWORD，未设置密码时非本机绑定会拒绝启动。建议置于 HTTPS 反向代理后，代理对 /api/events 关闭缓冲。即使反向代理访问本机端口也要配置访问密码。更换配置后执行 `docker compose up -d --wait`。
+
+PostgreSQL 命名卷保存任务、材料正文、配置与用量。LCQA_DATA 默认为仓库下的 .studio/data，保存原文件及自动生成的 .vault。若设置 LCQA_SECRET，须另行安全保管，不能仅凭数据库恢复密钥。例行停机用 `docker compose stop`。不要删除数据库卷。
+
+默认目录下可这样备份，备份文件包含敏感数据，请妥善保管。
+
+```sh
+mkdir -p .studio/backups
+stamp=$(date +%Y%m%d-%H%M%S)
+docker compose stop api worker
+docker compose exec -T db pg_dump -U lcqa -Fc lcqa > ".studio/backups/$stamp.dump"
+tar -C .studio/data -czf ".studio/backups/$stamp.files.tar.gz" .
+docker compose up -d --wait
 ```
 
-Python 依赖见 `backend/requirements.txt`：`fastapi`、`uvicorn[standard]`、`pydantic`、`openai`、`certifi`。
+在一个**全新、空白**的部署中恢复。先配置原来的密钥环境，设置 stamp 为备份前缀，并把备份放在 .studio/backups 下。
 
-## 启动
-
-```bash
-npm run dev
+```sh
+mkdir -p .studio/data
+tar -C .studio/data -xzf ".studio/backups/$stamp.files.tar.gz"
+docker compose up -d db --wait
+docker compose exec -T db pg_restore -U lcqa -d lcqa --exit-on-error < ".studio/backups/$stamp.dump"
+docker compose up -d --build --wait
 ```
 
-主进程会：
+恢复后未结束的任务会继续生产。自定义 LCQA_DATA 时同步修改上述路径。
 
-1. 若 **8765** 上已有本机 API，先结束旧进程；
-2. 以仓库根为工作目录启动 `python3 backend/server.py --host 127.0.0.1 --port 8765`；
-3. 等到 `/api/health` 就绪后再打开窗口。
+## 开发
 
-其它脚本：
-
-| 命令 | 说明 |
-|------|------|
-| `npm run build` | 用 electron-vite 编译到 `out/` |
-| `npm run preview` | 预览已编译界面 |
-
-仅调试 API（不启动窗口）时：
-
-```bash
-python3 backend/server.py --host 127.0.0.1 --port 8765
-# 可选：--workspace /path/to/workspace
-```
-
-健康检查：`GET http://127.0.0.1:8765/api/health`。
-
-## 第一次使用
-
-1. **选择工作根目录**  
-   - 现有仓库：含 `materials/` 且已有 `scripts/produce_one.py` 或 `queue/queue.json` 时，只写入 `.lcqa/workspace.json` 标记，**不覆盖材料**。  
-   - 空目录：创建数据目录，并把上游 `workflow/*.py` 与 `scripts/produce_one.py`、调用脚本、`prompts/` 等复制进去。
-2. **设置**里填三路产线密钥（出题 / Qwen / 判分）。复验与材料审核可不填，会回落到判分密钥。
-3. 把文档放进 `materials/<domain>/<pack>/`（见下），在材料页确认结构，再到看板点「开始」。
-
-顶部会显示密钥是否就绪，以及跑批状态（空闲 / 运行中 / 停止中 / 已中断；额度耗尽会单独标出）。
-
-## 材料约定
-
-按领域 → 主题包放置，软件不会替你写原文。
-
-```
-materials/<domain>/
-  CATALOG.json                 # 领域索引，packs[] 列出子包
-  <pack>/
-    pdf/                       # 原始 PDF（优先）
-    html/                      # 无 PDF 时的 HTML
-    md/                        # 与源文件同 stem 的 Markdown（必填，供裁剪）
-    CATALOG.json               # 本包索引
-```
-
-每个文档在 pack 的 `docs[]` 中应包含：
-
-- `file_md`（必填）
-- `file_pdf` 或 `file_html`
-- `title` / `url` / `doc_id`
-
-`status` 由产线回写（`READY` / `IN_PROGRESS` / `USED_IN_SAMPLE_NNN` / `GATE_FAILED_NNN`），不要手改源文件名。新工作区里的 `materials/example/sample-pack/` 只是空示例，放入真实材料后再生产。
-
-材料页的「审核」会按选材标准调用大模型，结果写入 `llm_audit`，**不阻止入队**。
-
-## 生产看板
-
-### 本批参数
-
-| 项 | 说明 |
-|----|------|
-| 本批条数 | 自动挑选时为入队上限；自选模式等于将入队的包数量 |
-| 并发 | 1–10 个 worker，每条 context 只出一道候选题 |
-| 出题类型 | `短答案`（默认）/ `选择题`（四选一或 2–3 项多选）/ `自动` |
-| 本批终点 | `全程打包`（默认：出题 → 判分 → 消融 → 落盘）/ `出题` / `判分` |
-| 优先冷源 | 自动挑选时尽量用尚未用过的冷源包 |
-| 续跑技术失败 | 把先前技术失败的任务重新领出来跑 |
-
-运行控制：**开始**、**暂停**（当前 `produce_one` 步跑完再停）、**中断**（杀掉子进程）、**继续**（跳过重新 stage，消化队列里已有任务）。OpenAI 额度耗尽会停止本批，提示充值后勾选「续跑技术失败」。
-
-### 材料来源
-
-- **自动挑选**：开始时按冷源优先从 `materials` stage 并入队。
-- **自选材料**：勾选包；默认只计 `READY`。勾选「允许重跑已用/失败包」才会带 `--include-used`。
-
-### 任务状态
-
-队列常见状态：通过、已领取、运行中、排队、已出题、已判分、复检、已取消、临界 4/8、门禁失败。
-
-单条流水线阶段：准备样本 → 题目生产 → 出题门禁 → 8× rollout → 判分 → 消融对照 → 打包交付。
-
-难度门禁与 CLI 产线一致：`0 < avg < 0.5`（不含恰好 4/8）。恰好 4/8 进 `archive/borderline-50pct/`；`0/8` 待人工或自动复验；过易 / 全对 8/8 等不入库。
-
-### 批量操作
-
-对勾选任务可：开始（只跑已排队、不再挑新材料）、续跑到更后终点、改回排队、取消、复检通过（确认 0/8 为模型答错后补消融入库）、自动复验、复检不通过（从 `samples` 或待复验迁入 `archive/failed-samples` 并释放材料）。
-
-## 工作区内目录
-
-打开工作区后，数据都写在该目录下（打开本仓库时就是仓库根）：
-
-| 路径 | 用途 |
-|------|------|
-| `materials/` | 原始材料与 CATALOG |
-| `data/staging/` | stage 后的上下文窗 |
-| `work/samples/` | 生产工作区（prepare / raw API） |
-| `samples/` | 过门禁后的正式交付 |
-| `archive/pending-review/` | 0/8 待复验 |
-| `archive/borderline-50pct/` | 恰好 4/8 |
-| `archive/failed-samples/` | 门禁失败 / 人工打回 |
-| `archive/runs/` | 跑批快照 |
-| `queue/queue.json` | 任务队列 |
-| `queue/run_state.json` | 跑批状态 |
-| `.lcqa/workspace.json` | 工作区标记 |
-
-出题策略、prompt 与 CLI 批量入口仍以上游仓库为准，见仓库根的 `docs/QUESTION_STRATEGY.md` 与 `workflow/README.md`。
-
-## 密钥与模型
-
-配置保存在：
-
-```
-~/.config/lcqa-desktop/settings.json   # 模型、Base URL、推理强度
-~/.config/lcqa-desktop/keys.env        # API Key（权限 600）
-```
-
-设置页留空 API Key 表示不改动已有值。仍可读旧文件 `~/.config/ai-keys.env`（`OPENAI_API_KEY`、`DASHSCOPE_API_KEY` 等）作为回落。
-
-默认角色（均可在设置里改）：
-
-| 角色 | 默认模型 | 默认推理强度 |
-|------|----------|----------------|
-| 出题 | `gpt-5.6-sol` | 中 |
-| Qwen 评测（8× / 消融） | `qwen3.5-35b-a3b` | 高（thinking） |
-| 判分 | `gpt-5.6-luna` | 中 |
-| 复验 | `gpt-5.6-luna` | 中（密钥可回落判分） |
-| 材料审核 | `gpt-5.6-luna` | 中（密钥可回落判分） |
-
-判分按覆盖式：金标要点不漏、且无错误内容即可得分，不必字字对应。推理强度可选：关闭 / 低 / 中 / 高 / 极高 / 最大。
-
-## 测试
-
-在本目录：
-
-```bash
-python3 test_desktop.py
-```
-
-覆盖工作区脚手架、跑批控制、队列状态与部分 runner 行为。不发起真实模型请求（可用 fixture 路径的接口测离线回放）。
-
-## 项目结构
-
-```
-long-context-qa-gui/
-  src/main/          Electron 主进程
-  src/preload/       contextBridge
-  src/renderer/      Vue 界面
-  backend/           FastAPI、跑批封装、材料扫描
-  resources/         应用图标
-  test_desktop.py
-  package.json
-```
-
-后端以 `desktop.backend` 作为包名导入（目录也可以叫 `desktop/`）。界面偏好（最近工作区、上次标签、看板筛选等）存在本机配置目录，不进 git。
+- [Vue 控制台](studio/web/src/) 使用 Vue 3、TypeScript、Tailwind CSS 和 SSE。运行 `cd studio/web && npm ci && npm run build` 可执行类型检查与生产打包。Vite 开发服务器代理到 127.0.0.1 的 19502 端口。
+- [FastAPI 与工作进程](studio/api/lcqa/) 分离接口、调度、材料、模型网关、质检、导出。PostgreSQL 事务保护名额和调用计费。[Pi SDK 服务](studio/agent/) 仅通过内部 WebSocket 管理单次会话，检索与出题独立运行，模型凭据保留在 Python 服务。
+- 在 Python 3.12 虚拟环境安装 `python -m pip install -r studio/api/requirements.txt pytest`。运行 `PYTHONPATH=studio/api python -m pytest studio/api/tests -q`。集成测试需显式提供 LCQA_TEST_DATABASE_URL，使用独立测试数据库和临时 schema。运行 `cd studio/agent && npm ci && LCQA_AGENT_HOST=127.0.0.1 npm start` 并设置测试环境 AGENT_URL 为 `ws://127.0.0.1:8091` 可包含 Pi 工具链测试。外部模型、搜索与网页响应由测试替身提供。

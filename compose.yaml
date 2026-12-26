@@ -1,0 +1,64 @@
+name: lcqa
+x-python: &python
+  image: lcqa-studio:local
+  build:
+    context: studio
+  restart: unless-stopped
+  volumes:
+    - ${LCQA_DATA:-./.studio/data}:/data
+  environment: &common
+    DATABASE_URL: postgresql://lcqa:${LCQA_DB_PASSWORD:-lcqa-local}@db:5432/lcqa
+    DATA_DIR: /data
+    AGENT_URL: ws://agent:8091
+    LCQA_SECRET: ${LCQA_SECRET:-}
+    WORKERS: ${LCQA_WORKERS:-6}
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lcqa
+      POSTGRES_USER: lcqa
+      POSTGRES_PASSWORD: ${LCQA_DB_PASSWORD:-lcqa-local}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lcqa"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+  agent:
+    build: studio/agent
+    restart: unless-stopped
+    read_only: true
+    networks: [private]
+    init: true
+    security_opt: [no-new-privileges:true]
+  api:
+    networks: [default, private]
+    <<: *python
+    environment:
+      <<: *common
+      AUTH_PASSWORD: ${LCQA_PASSWORD:-}
+      BIND_IP: ${LCQA_BIND:-127.0.0.1}
+    ports:
+      - "${LCQA_BIND:-127.0.0.1}:${LCQA_PORT:-18767}:8000"
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  worker:
+    <<: *python
+    command: python -m lcqa.worker
+    networks: [default, private]
+    depends_on:
+      api: {condition: service_healthy}
+      agent: {condition: service_started}
+networks:
+  private:
+    internal: true
+volumes:
+  database:
